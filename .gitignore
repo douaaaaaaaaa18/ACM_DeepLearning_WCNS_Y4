@@ -3,7 +3,6 @@ data/RML2016.10a_dict.pkl
 __pycache__/
 *.py[codz]
 *$py.class
-.venv
 # C extensions
 *.so
 
