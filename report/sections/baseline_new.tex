@@ -1,0 +1,51 @@
+% =====================================================================
+% VT-CNN2 baseline
+% =====================================================================
+\section{VT-CNN2 Baseline}\label{sec:baseline}
+
+\subsection{Data preparation}
+We use the 220\,000 examples described in Section~\ref{sec:data}, represented as $X\in\mathbb{R}^{220000\times2\times128}$, with modulation as the target and SNR retained for stratification and analysis. Modulation names are mapped to integer labels using one fixed, sorted class order. The data are split into training, validation and test subsets with proportions 70/15/15, stratifying on the joint (modulation, SNR) pair. Since each pair has 1000 examples, each contributes 700/150/150 examples, respectively (154\,000/33\,000/33\,000 total). The test set is not used for preprocessing, early stopping or model selection.
+
+Although each received frame in this dataset has already been normalized (Section~\ref{sec:data}), we apply one additional scalar RMS scale, $s=0.00604836$, estimated over the training subset only:
+\begin{equation}
+s=\sqrt{\frac{1}{2MN}\sum_{i=1}^{M}\sum_{c\in\{I,Q\}}\sum_{t=1}^{N}X_{ict}^{2}},
+\qquad \widetilde X_{ict}=X_{ict}/s,
+\end{equation}
+where $M=154000$ and $N=128$. This shared scale preserves the relative I/Q amplitudes; the same training-derived value is used for validation and test examples.
+
+\subsection{Architecture and training}
+The baseline follows the reference VT-CNN2 architecture in [1]. Its input is a normalized I/Q frame of shape $(2,128,1)$. Two sequential 2-D convolutions, with no pooling, are separated by dropout: zero padding $(0,2)$ followed by 256 filters of size $1\times3$, then another $(0,2)$ padding and 80 filters of size $2\times3$. The resulting $(1,132,80)$ feature map is flattened to 10\,560 values, followed by a 256-unit dense layer and an 11-unit softmax output. ReLU is used in the convolutional and hidden dense layers; dropout is 0.6. Convolutions use Glorot uniform initialization and the hidden dense layer uses He normal. The network has 2\,830\,427 trainable parameters.
+
+We train with Adam (learning rate $10^{-3}$), sparse categorical cross-entropy and batch size 1024. Early stopping monitors validation loss (patience 10) and restores the best weights. Training stopped after 70 epochs and restored the weights from epoch 60, which had the lowest validation loss. Figure~\ref{fig:vtcnn-history} shows the training and validation curves: validation loss decreases rapidly at first and then levels off, while the accuracy curves approach a plateau.
+
+\begin{figure}[t]
+\centering
+\begin{minipage}{0.96\columnwidth}
+\centering
+\includegraphics[width=\linewidth]{images/loss.png}
+\end{minipage}\\[-1mm]
+\begin{minipage}{0.96\columnwidth}
+\centering
+\includegraphics[width=\linewidth]{images/accuracy.png}
+\end{minipage}
+\caption{VT-CNN2 training and validation loss (top) and accuracy (bottom). Early stopping selected the weights from epoch 60.}\label{fig:vtcnn-history}
+\end{figure}
+
+\subsection{Test results}
+On the untouched 33\,000-example test set, VT-CNN2 obtains 55.22\% accuracy, macro precision 66.91\%, macro recall 55.22\% and macro-F1 56.85\%. Each class has 3000 test examples, so macro recall equals overall accuracy. The accuracy curve in Fig.~\ref{fig:vtcnn-snr} rises from 9.03\% at $-20$~dB and 19.33\% at $-10$~dB to 78.67\% at 0~dB; it reaches 82.85\% at $+10$~dB and 83.15\% at $+18$~dB. The higher-SNR plateau is consistent with the signal structures becoming more distinguishable as noise decreases.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\columnwidth]{images/accuracy_vs_SNR.png}
+\caption{VT-CNN2 test accuracy by SNR. Each point uses the test examples at that SNR.}\label{fig:vtcnn-snr}
+\end{figure}
+
+The aggregate confusion matrix (Fig.~\ref{fig:vtcnn-confusion}) shows that errors are not uniform across classes. AM-SSB has high recall (93.57\%) but low precision (26.40\%), indicating that many examples from other classes are also predicted as AM-SSB. QAM64 and WBFM have comparatively low recall (29.10\% and 24.53\%, respectively), while confusion between QAM16 and QAM64 remains visible. This agrees with the feature analysis in Section~\ref{sec:sep}, which found these classes difficult to distinguish using handcrafted statistics.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\columnwidth]{images/confusion_matrix.png}
+\caption{VT-CNN2 test confusion matrix over all SNR values (counts; rows are true classes).}\label{fig:vtcnn-confusion}
+\end{figure}
+
+The measured training time was 967.54~s; test inference over 33\,000 examples took 1.50~s (0.0455~ms/example) in the recorded run. These timings depend on the execution hardware and software environment. Overall, VT-CNN2 provides a strong SNR-dependent baseline, but the global score masks substantial differences between low- and high-SNR performance and between modulation classes. It should therefore be compared using the full SNR curve and class-wise metrics, not accuracy alone.

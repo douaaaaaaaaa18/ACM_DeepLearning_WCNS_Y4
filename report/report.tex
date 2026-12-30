@@ -1,0 +1,32 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{Automatic Modulation Classification on RadioML RML2016.10a\\
+Data Exploration and VTCNN2 Baseline}
+
+\author{\IEEEauthorblockN{GHENAM Douaa \\ AIT BELKACEM Ryme \\ YAHIAOUI Mastene \\ ACHOUR Djamel Eddine }
+\IEEEauthorblockA{AMC Project 2026/2027 \\ Group : G2 }}
+
+\maketitle
+
+
+% part 01 : data exploration
+\input{sections/data_exploration}
+
+% part 02 : baseline
+\input{sections/baseline}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+\end{document}

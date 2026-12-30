@@ -1,0 +1,135 @@
+% =====================================================================
+% Data exploration and visualization 
+% =====================================================================
+\section{Introduction}
+Before training any network, we need to know what RML2016.10a contains, whether it is clean and balanced, and what the signals look like under noise. This part of the report covers Tasks~1 and~2 of the project: dataset description and integrity checks (Section~\ref{sec:data}), visualization in the time, I/Q and frequency domains (Section~\ref{sec:vis}), the effect of SNR (Section~\ref{sec:snr}), and a feature based separability study with a classical, non deep reference classifier (Section~\ref{sec:sep}). Section~\ref{sec:impl} lists what these findings imply for the data pipeline and for the baseline of the next part.
+
+\section{Dataset and Integrity Checks}\label{sec:data}
+\subsection{Structure}
+RML2016.10a \cite{oshea2016gnuradio} is distributed as a Python dictionary (611~MB pickle). Each key is a pair (modulation, SNR) and each value is a \texttt{float32} array of shape $(1000,2,128)$: 1000 examples, the in phase channel $I$ and the quadrature channel $Q$, with 128 samples each. There are 11 classes (8PSK, AM-DSB, AM-SSB, BPSK, CPFSK, GFSK, PAM4, QAM16, QAM64, QPSK, WBFM) and 20 SNR values from $-20$ to $+18$~dB in 2~dB steps, i.e.\ 220 keys and 220\,000 examples. There is no label column: the label is the key, so we flatten the dictionary into $X\in\mathbb{R}^{220000\times2\times128}$ with the modulation label $y_{\text{mod}}$ and the SNR label $y_{\text{snr}}$.
+
+Each example is the complex baseband signal $x[n]=I[n]+jQ[n]$. We also use
+\begin{align}
+A[n]&=\sqrt{I[n]^2+Q[n]^2}, \quad \phi[n]=\operatorname{atan2}(Q[n],I[n]),\\
+f[n]&=\frac{\tilde\phi[n+1]-\tilde\phi[n]}{2\pi}\ \ \text{(cycles/sample)},
+\end{align}
+where $\tilde\phi$ is the unwrapped phase. The wrapped $\phi$ hides the frequency behaviour, which is why the unwrapped version is used for $f[n]$.
+
+\textit{SNR convention : } The SNR is a power ratio, so $-10$~dB means that the noise power is $10\times$ the signal power ($\approx3.16\times$ in amplitude); a factor 100 in power would be $-20$~dB.
+
+\subsection{Quality checks}
+All checks pass: the 220 expected keys are present with none missing or unexpected; every array has shape $(1000,2,128)$ and dtype \texttt{float32}; none of the $56\,320\,000$ values is NaN or infinite. The data are also perfectly balanced: 20\,000 examples per class, 11\,000 per SNR level and 1000 per (modulation, SNR) group. Accuracy is therefore not distorted by class imbalance, and a stratified split can place every group in every subset. We also hashed every example to detect duplicates, because a duplicated signal could fall in both the training and the test set and inflate the results: all 220\,000 are unique.
+
+
+\subsection{What the signals contain}
+According to the dataset description \cite{oshea2016gnuradio}, the signals were generated with GNU Radio and passed through a channel with additive noise, carrier frequency offset, sample rate offset and fading. We did not verify these effects ourselves; we rely on the description. They matter for interpretation: the 128 samples are an \emph{oversampled waveform}, not one point per symbol, and the spread seen in the I/Q plane is not due to noise alone.
+
+\subsection{Per example normalization}
+The mean amplitude is $0.007812$ for every class in the 18~dB statistics. This is $1/128=0.0078125$. Over all 220\,000 examples, the mean amplitude per example lies between $0.007812498$ and $0.007812502$ (standard deviation $4.6\times10^{-10}$), so each example is rescaled to a fixed mean amplitude, while its energy still varies from $0.0078$ to $0.083$. \textbf{Consequence:} absolute amplitude and power carry no information on the class, and they cannot reveal the SNR either. Only the \emph{shape} of the signal is informative, which a model must learn.
+
+\begin{figure*}[!t]
+\centering
+\begin{minipage}[b]{0.49\textwidth}
+\centering
+\includegraphics[width=\linewidth]{timedomain_snr.png}\\[-1mm]
+{\small (a) QPSK, $I$ and $Q$ versus sample index}
+\end{minipage}\hfill
+\begin{minipage}[b]{0.49\textwidth}
+\centering
+\includegraphics[width=\linewidth]{spectrum_snr.png}\\[-1mm]
+{\small (b) Mean power spectrum, 1000 examples per curve}
+\end{minipage}
+\caption{Effect of SNR ($-10$, $0$, $18$~dB). (a) One QPSK example: at 18~dB the waveform is smooth and structured; at $-10$~dB it looks like noise. (b) Mean spectra normalized to their peak: the noise floor rises from about $-27$~dB (QPSK, 18~dB) to about $-2$~dB ($-10$~dB), which flattens the spectrum. WBFM keeps a narrow central peak at all three SNRs.}\label{fig:snr}
+\end{figure*}
+
+\section{Signal Visualization}\label{sec:vis}
+\subsection{Time domain and single example constellations}
+At 18~dB, the $I/Q$ traces of QPSK are smooth oscillations (Fig.~\ref{fig:snr}a) and not the discrete levels of a symbol sequence, which confirms the oversampling. A constellation scatter plot of a single example contains only 128 points, so the first plots (one example per class) are only impressions: the visual comparisons in our notebook used \texttt{signals[0]}. We therefore switched to density maps.
+
+\subsection{Density constellations}
+Figure~\ref{fig:density} shows hexagonal bin density maps (log color scale) built from all 1000 examples of a class, i.e.\ 128\,000 points, at three SNRs. At 18~dB the classes have visibly different structures even though none of them shows the ideal clean constellation:
+\begin{itemize}
+\item CPFSK and GFSK form rings (GFSK is thinner), and WBFM and AM-DSB concentrate on a thin ring or arc. The envelope is almost constant for these classes (amplitude coefficient of variation $0.08$, $0.035$, $0.008$ and $0.010$ respectively), as expected for frequency type modulations and, here, for the normalized analog signals.
+\item BPSK and PAM4 are elongated, one-dimensional structures. PAM4 is a tilted ridge, consistent with its large $I$--$Q$ correlation ($-0.34$ over all samples, against $|\rho|<0.1$ for every other class except AM-DSB at $0.18$): a rotation of a realvvalued constellation.
+\item QPSK shows four blurred lobes (blurred by the carrier offset and the oversampling), 8PSK a ring, and QAM16 / QAM64 a filled, squarevlike blob in which we cannot see the grid.
+\end{itemize}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.60\textwidth]{density_grid.png}
+\caption{$I/Q$ density maps built from all 1000 examples of each class (6 of the 11 classes), at 18, 0 and $-10$~dB. Axis limits are set per panel (99.5th percentile) and the color scale is logarithmic. Structure that is clear at 18~dB (rings, ridge, lobes) has almost vanished at 0~dB and is gone at $-10$~dB, where all classes look like the same Gaussian blob.}\label{fig:density}
+\end{figure*}
+
+\subsection{Frequency behaviour}
+Table~\ref{tab:desc} (column $\sigma_f$) gives the standard deviation of the instantaneous frequency inside an example, averaged over the class. The analog and continuous-phase classes have a very stable frequency (AM-DSB $0.0014$, WBFM $0.0029$, GFSK $0.012$, CPFSK $0.031$) compared with the linear digital classes ($0.057$ to $0.069$). AM-SSB is an outlier ($0.284$): we have not investigated the cause, but phase estimates are unreliable when the envelope is close to zero, which may play a role.
+
+\section{Effect of the SNR}\label{sec:snr}
+The three views of Figs.~\ref{fig:snr} and~\ref{fig:density} agree. At 18~dB the waveform is smooth, the I/Q density has a class specific shape and the spectrum is concentrated around DC. At 0~dB the density shapes are partly erased (rings of CPFSK, the PAM4 ridge and the WBFM asymmetry survive). At $-10$~dB all density maps look alike and the spectrum is nearly flat.
+
+Not every class degrades in the same way. The spectrum of WBFM keeps a narrow peak at all SNRs, whereas that of QPSK and QAM16 is flat at $-10$~dB (Fig.~\ref{fig:snr}b). Results must therefore be reported \emph{per SNR}, not as a single global accuracy.
+
+\section{Feature Separability and a Classical Reference}\label{sec:sep}
+\subsection{Features}
+Before any deep model, we compute 13 classical features per example: normalized cumulants $|C_{20}|$, $|C_{40}|$ and $C_{42}$ \cite{swami2000hos}, amplitude coefficient of variation and kurtosis, kurtosis of $I$ and of $Q$, $I$--$Q$ correlation, the mean and standard deviation of $f[n]$, and the peak-to-mean ratio of the spectrum of $x^k$ for $k=2,4,8$. Cumulants are computed from
+\begin{equation}
+C_{40}=M_{40}-3M_{20}^2,\quad C_{42}=M_{42}-|M_{20}|^2-2M_{21}^2,
+\end{equation}
+with $M_{pq}=\mathbb{E}[x^{p-q}(x^*)^q]$ and normalized by $M_{21}^2$. Their magnitude is insensitive to a constellation rotation, which is useful here because of the carrier offsets.
+
+Raising a PSK signal to the power $k$ removes the modulation and leaves a spectral line ($k=2$ for BPSK, $4$ for QPSK, $8$ for 8PSK). Table~\ref{tab:desc} shows that this is observed for BPSK ($89.2$ at $k=2$, against about $20$ for QPSK, 8PSK and QAM) and for QPSK ($39.3$ at $k=4$, against $14$ to $15$ for 8PSK and QAM). It is \emph{not} observed for 8PSK at $k=8$ ($11.6$, below QPSK at $14.8$): with 128 oversampled samples, a random carrier offset and the channel, the eighth-order line is lost. Values are computed per example and then averaged, since each example has its own offset. The maximum possible value is $N=128$ (all the energy in one bin); AM-DSB reaches $127.9$ for every $k$.
+
+\begin{table}[t]
+\centering
+\caption{Descriptors per class at 18~dB, mean over 1000 examples. $\rho_{IQ}$: $I$--$Q$ correlation; $\sigma_f$: std.\ of $f[n]$; last three: peak-to-mean ratio of the spectrum of $x^k$.}\label{tab:desc}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Class & $\rho_{IQ}$ & $\sigma_f$ & $|C_{40}|$ & $C_{42}$ & $x^2$ & $x^4$ & $x^8$ \\
+\midrule
+8PSK   & $-0.01$ & 0.057 & 0.28 & $-0.81$ & 19.9 & 14.4 & 11.6 \\
+AM-DSB & $\,0.18$\textsuperscript{a} & 0.001 & 2.00 & $-2.00$ & 127.9 & 127.6 & 126.4 \\
+AM-SSB & $\,0.02$ & 0.284 & 0.42 & $\,0.03$ & 5.4 & 4.5 & 3.0 \\
+BPSK   & $-0.09$ & 0.069 & 1.58 & $-1.53$ & 89.2 & 62.7 & 32.9 \\
+CPFSK  & $\,0.00$ & 0.031 & 0.10 & $-1.00$ & 49.1 & 51.6 & 54.7 \\
+GFSK   & $-0.01$ & 0.012 & 0.35 & $-1.11$ & 37.0 & 36.6 & 30.8 \\
+PAM4   & $-0.34$ & 0.069 & 1.05 & $-1.01$ & 65.1 & 40.8 & 21.9 \\
+QAM16  & $\,0.01$ & 0.060 & 0.53 & $-0.56$ & 19.8 & 15.1 & 9.2 \\
+QAM64  & $\,0.01$ & 0.062 & 0.52 & $-0.53$ & 19.9 & 14.2 & 8.5 \\
+QPSK   & $\,0.00$ & 0.062 & 0.67 & $-0.82$ & 19.8 & 39.3 & 14.8 \\
+WBFM   & $-0.06$ & 0.003 & 1.73 & $-1.83$ & 108.6 & 97.5 & 88.2 \\
+\bottomrule
+\end{tabular}\\[1mm]
+{\scriptsize \textsuperscript{a}Computed over all samples of the class; $\rho_{IQ}$ varies strongly between examples for analog classes.}
+\end{table}
+
+Table~\ref{tab:desc} also predicts the difficult pairs. QAM16 and QAM64 have almost identical cumulants ($|C_{40}|$ $0.53$ vs.\ $0.52$; $C_{42}$ $-0.56$ vs.\ $-0.53$) and identical line strengths at $k=2$. AM-DSB ($2.00$, $-2.00$) and WBFM ($1.73$, $-1.83$) are also close. The cumulant curves of the notebook, plotted against SNR, show that below about $-6$~dB all classes converge to the same values ($|C_{40}|\approx0.4$, $C_{42}\approx0$): the features themselves stop discriminating, independently of any classifier.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.70\columnwidth]{tsne_18dB.png}
+\caption{t-SNE \cite{vandermaaten2008tsne} of the 13 standardized features at 18~dB (500 examples per class; perplexity 30; visualization only).}\label{fig:tsne}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\columnwidth]{rf_acc_snr.png}\\[-1mm]
+{\small (a) Accuracy versus SNR (overall 51.3\%)}\\[1mm]
+\includegraphics[width=0.66\columnwidth]{rf_confusion.png}\\[-1mm]
+{\small (b) Row-normalized confusion matrix, SNR $\ge$ 10~dB}
+\caption{Random forest on 13 handcrafted features (80/20 stratified split, seed 42). Accuracy is limited by noise below 0~dB and by two pairs of classes above 10~dB.}\label{fig:rf}
+\end{figure}
+
+\subsection{tSNE view}
+Figure~\ref{fig:tsne} shows that at 18~dB most classes form their own clusters (AM-SSB, PAM4, BPSK, CPFSK/GFSK region, 8PSK and QPSK as neighbouring groups) but QAM16 and QAM64 are completely mixed, and AM-DSB overlaps with WBFM.
+
+\subsection{Random forest reference}
+To get a reference level that does not use deep learning, we train a random forest \cite{breiman2001rf} (200 trees) on the 13 features, with an 80/20 split stratified on (modulation, SNR) and a fixed seed (42). It reaches an overall accuracy of $51.3\%$ on the held-out 20\%. This split has no validation set and is not the project split, so this number is only a reference level and must \emph{not} be compared directly with the VT-CNN2 results. Figure~\ref{fig:rf}a shows the accuracy per SNR (read from the figure): about chance level ($1/11\approx9\%$) up to $-16$~dB, about $14\%$ at $-10$~dB, $65\%$ at 0~dB, and a plateau around $84$--$86\%$ from $6$~dB on. The confusion matrix at $\text{SNR}\ge10$~dB (Fig.~\ref{fig:rf}b) shows what limits this plateau: 8PSK, BPSK, CPFSK, GFSK, PAM4 and QPSK are recognized at $95$--$100\%$ and AM-SSB at $88\%$, but QAM16 is recognized at $55\%$ ($40\%$ labeled QAM64), QAM64 at $64\%$ ($33\%$ labeled QAM16), WBFM at $59\%$ ($39\%$ labeled AM-DSB) and AM-DSB at $83\%$ ($17\%$ labeled WBFM).
+
+
+\section{Implications for the Pipeline and Limits}\label{sec:impl}
+\textbf{Split.} Stratifying on the joint (modulation, SNR) label guarantees that each of the 220 groups appears in all subsets with the same proportion. The project requires a 70/15/15 split, i.e.\ 700/150/150 examples per group (154\,000/33\,000/33\,000 in total). (In our notebook, a preview of the split (60/20/20, seed 42) gave 132\,000/44\,000/44\,000 examples with exactly 4000 test examples per class and 2200 per SNR, which confirms that the stratification works.)
+
+\textbf{Input and scaling.} Examples are already normalized individually (Section~\ref{sec:data}). The VT-CNN2 baseline nevertheless applies one shared RMS scale estimated from the training subset only (Section~\ref{sec:baseline}); the classical feature analysis uses the original examples. An alternative input (amplitude and phase instead of $I$ and $Q$, shape $2\times128$) is ready for comparison, but the wrapped phase jumps at $\pm\pi$ and is unreliable when the amplitude is close to zero.
+
+\textbf{Evaluation.} The analysis suggests reporting accuracy per SNR with macroF1, precision, recall and confusion matrices, since a global accuracy mixes regimes where the task is impossible ($\le-12$~dB) with regimes where it is nearly solved.
